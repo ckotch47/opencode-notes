@@ -526,7 +526,6 @@ module.exports = Plugin.define({
     ctx.add(Panel, () => ({
       id: "notes",
       region: "side",
-      width: 330,
       list: () => [{ id: "notes", title: ctx.t("panel.title") }],
       render: (props) => renderPanel(ctx, props),
     }))
