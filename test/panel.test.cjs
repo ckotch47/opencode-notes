@@ -123,11 +123,11 @@ const ctx = {
   sessions: { current: () => ({ key: "sidecar\nses", id: "ses", directory: "/tmp/project" }), list: () => [] },
   layout: { side: { opened: () => true, toggle() {} }, open() {} },
 }
-const attached = []
+const inserted = []
 let focused = 0
 const screen = {
   composer: {
-    attach: (part) => attached.push(part),
+    insert: (text) => inserted.push(text),
     focus: () => {
       focused += 1
     },
@@ -162,8 +162,8 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
   if (!attach) throw new Error("the attach button is missing")
   for (const handler of attach.listeners.click) handler()
   await sleep(20)
-  assert.deepStrictEqual(attached, [{ type: "file", path: ".memory/notes/alpha.md" }])
-  assert.strictEqual(focused, 1, "the composer must be focused after attaching")
+  assert.deepStrictEqual(inserted, [".memory/notes/alpha.md "])
+  assert.strictEqual(focused, 1, "the composer must be focused after inserting the path")
 
   console.log("OK opencode-notes panel")
   process.exit(0)

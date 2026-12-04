@@ -145,7 +145,7 @@ const i18n = {
     "new.prompt": "Note title",
     "save": "Save",
     "attach": "To prompt",
-    "attach.title": "Attach the note to the current prompt",
+    "attach.title": "Insert the note path into the current prompt",
     "attach.failed": "Could not attach the note",
     "delete": "Delete",
     "delete.title": "Delete note?",
@@ -170,7 +170,7 @@ const i18n = {
     "new.prompt": "Название заметки",
     "save": "Сохранить",
     "attach": "В промпт",
-    "attach.title": "Прикрепить заметку к текущему промпту",
+    "attach.title": "Вставить путь заметки в текущий промпт",
     "attach.failed": "Не удалось прикрепить заметку",
     "delete": "Удалить",
     "delete.title": "Удалить заметку?",
@@ -391,7 +391,7 @@ function renderPanel(ctx, props) {
     }
     const base = props.session.directory || projectDir
     const target = `${projectDir}/.memory/notes/${file}`
-    composer.attach({ type: "file", path: relativePath(base, target) })
+    composer.insert(`${relativePath(base, target)} `)
     composer.focus()
   }
 
