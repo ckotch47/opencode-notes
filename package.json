@@ -1,0 +1,26 @@
+{
+  "name": "opencode-notes",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Project notes in .memory/notes for OpenCode Desktop",
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "notes",
+    "markdown",
+    "memory"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ckotch47/opencode-notes.git"
+  },
+  "exports": {
+    "./gui-experimental": "./gui-experimental.cjs"
+  },
+  "scripts": {
+    "test": "node test/notes.test.cjs && node test/panel.test.cjs"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
