@@ -123,7 +123,20 @@ const ctx = {
   sessions: { current: () => ({ key: "sidecar\nses", id: "ses", directory: "/tmp/project" }), list: () => [] },
   layout: { side: { opened: () => true, toggle() {} }, open() {} },
 }
-const props = { session: { project: { worktree: "/tmp/project" }, directory: "/tmp/project" } }
+const attached = []
+let focused = 0
+const screen = {
+  composer: {
+    attach: (part) => attached.push(part),
+    focus: () => {
+      focused += 1
+    },
+  },
+}
+const props = {
+  session: { project: { worktree: "/tmp/project" }, directory: "/tmp/project" },
+  screen,
+}
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -144,6 +157,13 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
   })
   if (!textarea) throw new Error("textarea is missing")
   assert.ok(textarea.value.includes("Alpha"), `note content was not loaded: ${textarea.value}`)
+
+  const attach = clickableContaining(root, "В промпт")
+  if (!attach) throw new Error("the attach button is missing")
+  for (const handler of attach.listeners.click) handler()
+  await sleep(20)
+  assert.deepStrictEqual(attached, [{ type: "file", path: ".memory/notes/alpha.md" }])
+  assert.strictEqual(focused, 1, "the composer must be focused after attaching")
 
   console.log("OK opencode-notes panel")
   process.exit(0)

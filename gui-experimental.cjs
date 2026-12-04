@@ -144,6 +144,9 @@ const i18n = {
     "new.title": "New note",
     "new.prompt": "Note title",
     "save": "Save",
+    "attach": "To prompt",
+    "attach.title": "Attach the note to the current prompt",
+    "attach.failed": "Could not attach the note",
     "delete": "Delete",
     "delete.title": "Delete note?",
     "delete.confirm": "Delete “{{title}}”? This cannot be undone.",
@@ -166,6 +169,9 @@ const i18n = {
     "new.title": "Новая заметка",
     "new.prompt": "Название заметки",
     "save": "Сохранить",
+    "attach": "В промпт",
+    "attach.title": "Прикрепить заметку к текущему промпту",
+    "attach.failed": "Не удалось прикрепить заметку",
     "delete": "Удалить",
     "delete.title": "Удалить заметку?",
     "delete.confirm": "Удалить «{{title}}»? Это нельзя отменить.",
@@ -207,10 +213,20 @@ function fmtUpdated(ctx, value) {
   }
 }
 
+function relativePath(base, target) {
+  const from = String(base || "").replace(/\\/g, "/").split("/").filter(Boolean)
+  const to = String(target || "").replace(/\\/g, "/").split("/").filter(Boolean)
+  let index = 0
+  while (index < from.length && index < to.length && from[index] === to[index]) index += 1
+  return [...Array(from.length - index).fill(".."), ...to.slice(index)].join("/")
+}
+
 function renderPanel(ctx, props) {
   const t = ctx.t
   const notes = ctx.main(notesToken(ctx))
   const projectDir = (props.session.project && props.session.project.worktree) || props.session.directory
+  const screen = props.screen || (ctx.screen && ctx.screen.current())
+  const composer = screen && screen.composer
 
   const [items, setItems] = createSignal([])
   const [selected, setSelected] = createSignal(undefined)
@@ -245,6 +261,16 @@ function renderPanel(ctx, props) {
     },
     el("span", { text: t("save") }),
   )
+  const attachButton = el(
+    "button",
+    {
+      type: "button",
+      class: "rounded-[6px] border border-v2-border-border-base px-2 py-1 text-[12px] text-v2-text-text-base hover:bg-v2-overlay-simple-overlay-hover",
+      title: t("attach.title"),
+      onclick: () => void attachToPrompt(),
+    },
+    el("span", { text: t("attach") }),
+  )
   const deleteButton = el(
     "button",
     {
@@ -255,6 +281,7 @@ function renderPanel(ctx, props) {
     el("span", { text: t("delete") }),
   )
   saveButton.style.display = "none"
+  attachButton.style.display = "none"
   deleteButton.style.display = "none"
 
   const editor = el(
@@ -262,7 +289,7 @@ function renderPanel(ctx, props) {
     { class: "flex min-h-0 flex-1 flex-col" },
     textarea,
     hintEl,
-    el("div", { class: "flex shrink-0 items-center gap-2 border-t border-v2-border-border-base px-2 py-1.5" }, statusEl, saveButton, deleteButton),
+    el("div", { class: "flex shrink-0 items-center gap-2 border-t border-v2-border-border-base px-2 py-1.5" }, statusEl, attachButton, saveButton, deleteButton),
   )
 
   const updateEditor = () => {
@@ -271,6 +298,7 @@ function renderPanel(ctx, props) {
     textarea.style.display = has ? "block" : "none"
     hintEl.style.display = has ? "none" : "flex"
     saveButton.style.display = has ? "block" : "none"
+    attachButton.style.display = has ? "block" : "none"
     deleteButton.style.display = has ? "block" : "none"
   }
 
@@ -337,15 +365,34 @@ function renderPanel(ctx, props) {
 
   const save = async () => {
     const file = selected()
-    if (!file) return
+    if (!file) return false
     try {
       await notes.write(JSON.stringify({ projectDir, file, content: textarea.value }))
       dirty = false
       setStatusText(t("status.saved"))
       await loadList()
+      return true
     } catch (cause) {
       ctx.toast.show({ title: t("toast.failed"), description: String(cause && cause.message ? cause.message : cause), variant: "error" })
+      return false
     }
+  }
+
+  const attachToPrompt = async () => {
+    const file = selected()
+    if (!file) return
+    if (dirty) {
+      const saved = await save()
+      if (!saved) return
+    }
+    if (!composer || !projectDir) {
+      ctx.toast.show({ title: t("attach.failed"), description: t("state.select"), variant: "error" })
+      return
+    }
+    const base = props.session.directory || projectDir
+    const target = `${projectDir}/.memory/notes/${file}`
+    composer.attach({ type: "file", path: relativePath(base, target) })
+    composer.focus()
   }
 
   const create = async () => {
