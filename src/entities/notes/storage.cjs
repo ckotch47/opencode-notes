@@ -1,5 +1,6 @@
 const fs = require("node:fs")
 const path = require("node:path")
+const crypto = require("node:crypto")
 
 const { Ipc } = require("@opencode/plugin/gui")
 const { Schema } = require("effect")
@@ -63,6 +64,10 @@ function noteTitle(content, file) {
   return file.replace(/\.md$/i, "")
 }
 
+function noteVersion(content) {
+  return crypto.createHash("sha256").update(String(content)).digest("hex")
+}
+
 function slugify(title) {
   const slug = String(title || "")
     .toLowerCase()
@@ -99,7 +104,7 @@ function listNotes(projectDir) {
     .sort((left, right) => right.updated - left.updated)
 }
 
-function createNote(projectDir, title) {
+function createNote(projectDir, title, content) {
   const fs = require("node:fs")
   const path = require("node:path")
   const dir = notesDir(projectDir)
@@ -107,16 +112,28 @@ function createNote(projectDir, title) {
   const clean = String(title || "").trim() || "Note"
   const now = new Date()
   const base = `${stamp(now)}-${slugify(clean)}`
-  let file = `${base}.md`
-  let counter = 1
-  while (fs.existsSync(path.join(dir, file))) {
-    counter += 1
-    file = `${base}-${counter}.md`
-  }
   const iso = now.toISOString()
-  const content = `---\ntitle: ${JSON.stringify(clean)}\ncreated: ${iso}\nupdated: ${iso}\ntags: []\n---\n\n# ${clean}\n`
-  fs.writeFileSync(path.join(dir, file), content, "utf8")
-  return { file, title: clean }
+  const body = content === undefined
+    ? `---\ntitle: ${JSON.stringify(clean)}\ncreated: ${iso}\nupdated: ${iso}\ntags: []\n---\n\n# ${clean}\n`
+    : String(content)
+  // wx is the atomic collision oracle: never replace a file another process
+  // created between choosing a name and opening it.
+  for (let counter = 0; ; counter += 1) {
+    const file = `${base}${counter ? `-${counter + 1}` : ""}.md`
+    let fd
+    try {
+      fd = fs.openSync(notesPath(projectDir, file), "wx", 0o666)
+    } catch (cause) {
+      if (cause && cause.code === "EEXIST") continue
+      throw cause
+    }
+    try {
+      fs.writeFileSync(fd, body, "utf8")
+    } finally {
+      fs.closeSync(fd)
+    }
+    return { file, title: clean }
+  }
 }
 
 
@@ -146,18 +163,27 @@ function provideNotes(ctx) {
     list: (projectDir) => JSON.stringify(listNotes(projectDir)),
     read: (raw) => {
       const input = JSON.parse(raw)
-      return fs.readFileSync(notesPath(input.projectDir, input.file), "utf8")
+      const content = fs.readFileSync(notesPath(input.projectDir, input.file), "utf8")
+      return JSON.stringify({ content, version: noteVersion(content) })
     },
     write: (raw) => {
       const input = JSON.parse(raw)
       const full = notesPath(input.projectDir, input.file)
       fs.mkdirSync(path.dirname(full), { recursive: true })
+      let current
+      try {
+        current = fs.readFileSync(full, "utf8")
+      } catch (cause) {
+        if (cause && cause.code === "ENOENT") throw new Error("NOTE_CONFLICT:deleted")
+        throw cause
+      }
+      if (!input.version || noteVersion(current) !== input.version) throw new Error("NOTE_CONFLICT:modified")
       fs.writeFileSync(full, String(input.content ?? ""), "utf8")
       return "ok"
     },
     create: (raw) => {
       const input = JSON.parse(raw)
-      return JSON.stringify(createNote(input.projectDir, input.title))
+      return JSON.stringify(createNote(input.projectDir, input.title, input.content))
     },
     remove: (raw) => {
       const input = JSON.parse(raw)
@@ -170,4 +196,4 @@ function provideNotes(ctx) {
   ctx.onCleanup(() => { for (const close of watchers.values()) close() })
 }
 
-module.exports = { NOTES_RELATIVE, notesToken, notesPath, notesDir, noteTitle, slugify, stamp, listNotes, createNote, provideNotes }
+module.exports = { NOTES_RELATIVE, notesToken, notesPath, notesDir, noteTitle, noteVersion, slugify, stamp, listNotes, createNote, provideNotes }

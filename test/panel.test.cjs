@@ -110,13 +110,28 @@ const t = (key, params) => {
 
 const client = {
   failList: false,
+  conflictOnce: true,
+  createFailure: false,
+  createdInput: undefined,
   list: async () => {
     if (client.failList) throw new Error("temporary list failure")
     return JSON.stringify([{ file: "alpha.md", title: "Alpha note", updated: Date.now() }])
   },
-  read: async () => "# Alpha\n",
-  write: async () => "ok",
-  create: async () => JSON.stringify({ file: "new.md", title: "New" }),
+  read: async () => JSON.stringify({ content: "# Alpha external\n", version: "baseline-v2" }),
+  write: async (raw) => {
+    const input = JSON.parse(raw)
+    if (!input.overwrite && client.conflictOnce) {
+      client.conflictOnce = false
+      throw new Error("NOTE_CONFLICT:modified")
+    }
+    client.lastOverwrite = input.content
+    return "ok"
+  },
+  create: async (raw) => {
+    if (client.createFailure) throw new Error("copy creation failed")
+    client.createdInput = JSON.parse(raw)
+    return JSON.stringify({ file: "new.md", title: client.createdInput.title })
+  },
   remove: async () => "ok",
   watch: async () => "ok",
   on: () => () => {},
@@ -201,6 +216,47 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
   })
   if (!textarea) throw new Error("textarea is missing")
   assert.ok(textarea.value.includes("Alpha"), `note content was not loaded: ${textarea.value}`)
+  textarea.value = "unsaved editor text"
+  for (const handler of textarea.listeners.input) handler()
+  const save = clickableContaining(root, "Сохранить")
+  for (const handler of save.listeners.click) handler()
+  await sleep(20)
+  assert.strictEqual(textarea.value, "unsaved editor text", "declined overwrite must preserve unsaved editor text")
+  assert.ok(textOf(root).includes("NOTE_CONFLICT") === false)
+  const reload = clickableContaining(root, "Загрузить внешнюю версию")
+  for (const handler of reload.listeners.click) handler()
+  await sleep(20)
+  assert.strictEqual(textarea.value, "# Alpha external\n", "reload action must load the external note")
+
+  client.conflictOnce = true
+  for (const handler of row.listeners.click) handler()
+  await sleep(20)
+  textarea.value = "unsaved editor text"
+  for (const handler of textarea.listeners.input) handler()
+  for (const handler of save.listeners.click) handler()
+  await sleep(20)
+  const saveCopy = clickableContaining(root, "Сохранить отдельной заметкой")
+  assert.ok(saveCopy, "conflict must offer separate-copy action")
+  for (const handler of saveCopy.listeners.click) handler()
+  await sleep(20)
+  assert.strictEqual(client.createdInput.content, "unsaved editor text", "copy must retain editor text")
+  assert.strictEqual(client.createdInput.projectDir, "/tmp/project")
+  assert.ok(!client.createdInput.title.includes("../"), "copy name must be a title, not a path")
+
+  // A failed copy must not discard the editor buffer.
+  client.conflictOnce = true
+  for (const handler of row.listeners.click) handler()
+  await sleep(20)
+  textarea.value = "still unsaved"
+  for (const handler of textarea.listeners.input) handler()
+  for (const handler of save.listeners.click) handler()
+  await sleep(20)
+  client.createFailure = true
+  const retryCopy = clickableContaining(root, "Сохранить отдельной заметкой")
+  for (const handler of retryCopy.listeners.click) handler()
+  await sleep(20)
+  assert.strictEqual(textarea.value, "still unsaved", "failed copy must retain editor text")
+  client.createFailure = false
 
   const attach = clickableContaining(root, "В промпт")
   if (!attach) throw new Error("the attach button is missing")

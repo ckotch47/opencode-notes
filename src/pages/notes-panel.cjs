@@ -28,6 +28,10 @@ const i18n = {
     "status.unsaved": "Unsaved",
     "status.readOnly": "Read only",
     "toast.failed": "Could not save the note",
+    "conflict.modified": "This note changed outside the editor. Reload the external version or save your text as a separate note.",
+    "conflict.deleted": "This note was deleted outside the editor. Reload to clear the editor or save your text as a separate note.",
+    "conflict.reload": "Reload external version",
+    "conflict.saveCopy": "Save as separate note",
   },
   ru: {
     "panel.title": "Заметки",
@@ -54,6 +58,10 @@ const i18n = {
     "status.unsaved": "Не сохранено",
     "status.readOnly": "Только чтение",
     "toast.failed": "Не удалось сохранить заметку",
+    "conflict.modified": "Заметка изменилась вне редактора. Загрузите внешнюю версию или сохраните свой текст отдельной заметкой.",
+    "conflict.deleted": "Заметка удалена вне редактора. Перезагрузите, чтобы очистить редактор, или сохраните свой текст отдельной заметкой.",
+    "conflict.reload": "Загрузить внешнюю версию",
+    "conflict.saveCopy": "Сохранить отдельной заметкой",
   },
 }
 
@@ -89,6 +97,8 @@ function renderPanel(ctx, props) {
   const [status, setStatus] = createSignal("")
   const [error, setError] = createSignal("")
   let dirty = false
+  let baselineVersion
+  let conflictKind
   let loading = true
 
   const setStatusText = (text) => {
@@ -117,6 +127,18 @@ function renderPanel(ctx, props) {
     },
     el("span", { text: t("save") }),
   )
+  const reloadButton = el("button", {
+    type: "button",
+    class: "rounded-[6px] border border-v2-border-border-base px-2 py-1 text-[12px]",
+    onclick: () => void reloadConflict(),
+  }, el("span", { text: t("conflict.reload") }))
+  reloadButton.style.display = "none"
+  const saveCopyButton = el("button", {
+    type: "button",
+    class: "rounded-[6px] border border-v2-border-border-base px-2 py-1 text-[12px]",
+    onclick: () => void saveConflictCopy(),
+  }, el("span", { text: t("conflict.saveCopy") }))
+  saveCopyButton.style.display = "none"
   const attachButton = el(
     "button",
     {
@@ -145,7 +167,7 @@ function renderPanel(ctx, props) {
     { class: "flex min-h-0 flex-1 flex-col" },
     textarea,
     hintEl,
-    el("div", { class: "flex shrink-0 items-center gap-2 border-t border-v2-border-border-base px-2 py-1.5" }, statusEl, attachButton, saveButton, deleteButton),
+    el("div", { class: "flex shrink-0 items-center gap-2 border-t border-v2-border-border-base px-2 py-1.5" }, statusEl, reloadButton, saveCopyButton, attachButton, saveButton, deleteButton),
   )
 
   const updateEditor = () => {
@@ -210,8 +232,12 @@ function renderPanel(ctx, props) {
   const show = async (file) => {
     try {
       const raw = await notes.read(JSON.stringify({ projectDir, file }))
+      const note = JSON.parse(raw)
       setSelected(file)
-      textarea.value = raw
+      textarea.value = note.content
+      baselineVersion = note.version
+      conflictKind = undefined
+      saveCopyButton.style.display = "none"
       dirty = false
       setStatusText(t("status.saved"))
       updateEditor()
@@ -221,16 +247,69 @@ function renderPanel(ctx, props) {
     }
   }
 
+  const reloadConflict = async () => {
+    const file = selected()
+    if (!file) return
+    try {
+      if (conflictKind === "deleted") {
+        textarea.value = ""
+        baselineVersion = undefined
+        setSelected(undefined)
+        dirty = false
+        conflictKind = undefined
+        setStatusText("")
+        updateEditor()
+      } else {
+        await show(file)
+      }
+      reloadButton.style.display = "none"
+      saveCopyButton.style.display = "none"
+    } catch (cause) {
+      ctx.toast.show({ title: t("state.error"), description: String(cause), variant: "error" })
+    }
+  }
+
+  const saveConflictCopy = async () => {
+    const file = selected()
+    if (!file || !conflictKind) return false
+    try {
+      const title = `${file.replace(/\.md$/i, "")} (unsaved copy)`
+      const raw = await notes.create(JSON.stringify({ projectDir, title, content: textarea.value }))
+      const created = JSON.parse(raw)
+      dirty = false
+      conflictKind = undefined
+      reloadButton.style.display = "none"
+      saveCopyButton.style.display = "none"
+      await loadList()
+      await show(created.file)
+      return true
+    } catch (cause) {
+      ctx.toast.show({ title: t("toast.failed"), description: String(cause && cause.message ? cause.message : cause), variant: "error" })
+      return false
+    }
+  }
+
   const save = async () => {
     const file = selected()
     if (!file) return false
     try {
-      await notes.write(JSON.stringify({ projectDir, file, content: textarea.value }))
+      await notes.write(JSON.stringify({ projectDir, file, content: textarea.value, version: baselineVersion }))
       dirty = false
+      conflictKind = undefined
+      reloadButton.style.display = "none"
       setStatusText(t("status.saved"))
       await loadList()
       return true
     } catch (cause) {
+      const message = String(cause && cause.message ? cause.message : cause)
+      const conflict = /^NOTE_CONFLICT:(modified|deleted)$/.exec(message)
+      if (conflict) {
+        conflictKind = conflict[1]
+        setStatusText(t(`conflict.${conflictKind}`))
+        reloadButton.style.display = "block"
+        saveCopyButton.style.display = "block"
+        return false
+      }
       ctx.toast.show({ title: t("toast.failed"), description: String(cause && cause.message ? cause.message : cause), variant: "error" })
       return false
     }
@@ -282,6 +361,8 @@ function renderPanel(ctx, props) {
       setSelected(undefined)
       textarea.value = ""
       dirty = false
+      baselineVersion = undefined
+      conflictKind = undefined
       setStatusText("")
       updateEditor()
       await loadList()
