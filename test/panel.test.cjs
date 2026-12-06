@@ -1,5 +1,8 @@
 const assert = require("node:assert")
 const Module = require("node:module")
+const fs = require("node:fs")
+const os = require("node:os")
+const path = require("node:path")
 
 class Node {
   constructor(tag) {
@@ -95,7 +98,8 @@ Module._load = function (request, parent, isMain) {
   return loads.call(this, request, parent, isMain)
 }
 
-const plugin = require("../gui-experimental.cjs")
+const pluginBundle = require("../gui-experimental.cjs")
+const plugin = pluginBundle.default || pluginBundle
 const messages = plugin.i18n.ru
 const t = (key, params) => {
   let text = messages[key]
@@ -105,7 +109,11 @@ const t = (key, params) => {
 }
 
 const client = {
-  list: async () => JSON.stringify([{ file: "alpha.md", title: "Alpha note", updated: Date.now() }]),
+  failList: false,
+  list: async () => {
+    if (client.failList) throw new Error("temporary list failure")
+    return JSON.stringify([{ file: "alpha.md", title: "Alpha note", updated: Date.now() }])
+  },
   read: async () => "# Alpha\n",
   write: async () => "ok",
   create: async () => JSON.stringify({ file: "new.md", title: "New" }),
@@ -141,10 +149,46 @@ const props = {
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 ;(async () => {
+  const storage = require("../src/entities/notes/storage.cjs")
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "opencode-notes-storage-"))
+  try {
+    const created = storage.createNote(temp, "Storage check")
+    assert.strictEqual(storage.noteTitle(fs.readFileSync(storage.notesPath(temp, created.file), "utf8"), created.file), "Storage check")
+    assert.strictEqual(storage.listNotes(temp)[0].file, created.file)
+    assert.throws(() => storage.notesPath(temp, "../outside.md"), /invalid note name/)
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true })
+  }
+
   const root = plugin.__test.renderPanel(ctx, props)
   assert.ok(textOf(root).includes("Заметки"), "panel title is missing")
+  let search
+  walk(root, (node) => {
+    if (node.tagName === "input") search = node
+  })
+  assert.strictEqual(search && search.attrs["aria-label"], "Поиск заметок", "search must have a localized accessible name")
+  assert.match(search.className, /h-7.*border-v2-border-border-base.*focus-visible:outline/)
+  let title
+  walk(root, (node) => {
+    if (node.textContent === "Заметки") title = node
+  })
+  assert.ok(title && title.className.includes("text-[12px] font-medium"), "panel title follows compact family typography")
+  let editor
+  walk(root, (node) => {
+    if (node.tagName === "textarea") editor = node
+  })
+  assert.strictEqual(editor && editor.attrs["aria-label"], "Содержимое заметки", "note editor must have an accessible name")
   await sleep(30)
   assert.ok(textOf(root).includes("Alpha note"), `note is missing: ${textOf(root)}`)
+  client.failList = true
+  const refresh = clickableContaining(root, "↻")
+  for (const handler of refresh.listeners.click) handler()
+  await sleep(20)
+  assert.ok(textOf(root).includes("Alpha note"), "refresh errors must preserve the stale note list")
+  assert.ok(textOf(root).includes("temporary list failure"), "refresh errors must remain visible")
+  client.failList = false
+  for (const handler of refresh.listeners.click) handler()
+  await sleep(20)
 
   const row = clickableContaining(root, "Alpha note")
   if (!row) throw new Error("note row is not clickable")
